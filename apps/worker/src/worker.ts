@@ -2,8 +2,10 @@ import os from 'node:os';
 import type { Pool } from 'pg';
 import {
   createLogger,
+  RedisSlidingWindowRateLimiter,
   type JobRecord,
   type Logger,
+  type QueuePolicy,
   type RedisCoordinator,
   type WorkerControlCommand,
   type WorkerStatus,
@@ -16,6 +18,7 @@ export interface LeaseFlowWorkerOptions {
   hostname?: string;
   pool: Pool;
   redis: RedisCoordinator;
+  rateLimiter?: RedisSlidingWindowRateLimiter;
   concurrency?: number;
   leaseDurationMs?: number;
   heartbeatIntervalMs?: number;
@@ -40,6 +43,7 @@ export class LeaseFlowWorker {
   private readonly hostname: string;
   private readonly pool: Pool;
   private readonly redis: RedisCoordinator;
+  private readonly rateLimiter: RedisSlidingWindowRateLimiter;
   private readonly repo: WorkerRepository;
   private readonly registry: HandlerRegistry;
   private readonly logger: Logger;
@@ -56,16 +60,25 @@ export class LeaseFlowWorker {
   private heartbeatTimer: NodeJS.Timeout | null = null;
   private reaperTimer: NodeJS.Timeout | null = null;
   private pollTimer: NodeJS.Timeout | null = null;
+  private rateWakeupTimer: NodeJS.Timeout | null = null;
   private unsubReady: (() => void) | null = null;
   private unsubControl: (() => void) | null = null;
   private claimInProgress = false;
   private claimRequested = false;
+  private activeClaimPromise: Promise<void> | null = null;
+  private policyCache: { policies: Map<string, QueuePolicy>; fetchedAt: number } = {
+    policies: new Map(),
+    fetchedAt: 0,
+  };
 
   constructor(options: LeaseFlowWorkerOptions) {
     this.workerId = options.workerId;
     this.hostname = options.hostname ?? os.hostname();
     this.pool = options.pool;
     this.redis = options.redis;
+    this.rateLimiter =
+      options.rateLimiter ??
+      new RedisSlidingWindowRateLimiter(options.redis.getCommandClient());
     this.repo = new WorkerRepository(options.pool);
     this.registry = options.registry ?? new HandlerRegistry();
     this.logger =
@@ -95,6 +108,32 @@ export class LeaseFlowWorker {
 
   getActiveJobCount(): number {
     return this.activeLeases.size;
+  }
+
+  private async getPoliciesMap(): Promise<Map<string, QueuePolicy>> {
+    const now = Date.now();
+    if (now - this.policyCache.fetchedAt < 400) {
+      return this.policyCache.policies;
+    }
+    try {
+      const list = await this.repo.getQueuePolicies();
+      const map = new Map(list.map((p) => [p.queue, p]));
+      this.policyCache = { policies: map, fetchedAt: now };
+      return map;
+    } catch {
+      return this.policyCache.policies;
+    }
+  }
+
+  private scheduleRateWakeup(delayMs: number): void {
+    if (this.status !== 'running' || this.rateWakeupTimer) {
+      return;
+    }
+    const clamped = Math.max(25, Math.min(2000, delayMs + 10));
+    this.rateWakeupTimer = setTimeout(() => {
+      this.rateWakeupTimer = null;
+      void this.triggerClaim();
+    }, clamped);
   }
 
   async start(): Promise<void> {
@@ -179,6 +218,10 @@ export class LeaseFlowWorker {
     if (this.pollTimer) {
       clearInterval(this.pollTimer);
       this.pollTimer = null;
+    }
+    if (this.rateWakeupTimer) {
+      clearTimeout(this.rateWakeupTimer);
+      this.rateWakeupTimer = null;
     }
   }
 
@@ -268,6 +311,10 @@ export class LeaseFlowWorker {
       clearInterval(this.pollTimer);
       this.pollTimer = null;
     }
+    if (this.rateWakeupTimer) {
+      clearTimeout(this.rateWakeupTimer);
+      this.rateWakeupTimer = null;
+    }
 
     try {
       await this.repo.setWorkerStatus(
@@ -279,8 +326,18 @@ export class LeaseFlowWorker {
       // Ignore during shutdown if DB is already closing.
     }
 
-    const inFlight = Array.from(this.activeLeases.values()).map((e) => e.promise);
-    if (inFlight.length > 0) {
+    const deadline = Date.now() + this.shutdownGraceMs;
+    if (this.activeClaimPromise) {
+      await Promise.race([
+        this.activeClaimPromise,
+        new Promise<void>((resolve) =>
+          setTimeout(resolve, Math.max(0, deadline - Date.now())),
+        ),
+      ]);
+    }
+
+    while (this.activeLeases.size > 0 && Date.now() < deadline) {
+      const inFlight = Array.from(this.activeLeases.values()).map((e) => e.promise);
       this.logger.info(
         { workerId: this.workerId, inFlight: inFlight.length },
         'Draining in-flight jobs before shutdown',
@@ -288,7 +345,7 @@ export class LeaseFlowWorker {
       await Promise.race([
         Promise.allSettled(inFlight),
         new Promise<void>((resolve) =>
-          setTimeout(resolve, this.shutdownGraceMs),
+          setTimeout(resolve, Math.max(0, deadline - Date.now())),
         ),
       ]);
     }
@@ -323,41 +380,115 @@ export class LeaseFlowWorker {
     }
     if (this.claimInProgress) {
       this.claimRequested = true;
+      if (this.activeClaimPromise) {
+        await this.activeClaimPromise;
+      }
       return;
     }
 
     this.claimInProgress = true;
-    try {
-      do {
-        this.claimRequested = false;
-        if (this.status !== 'running') {
-          break;
-        }
-        const slotsFree = this.concurrency - this.activeLeases.size;
-        if (slotsFree <= 0) {
-          break;
-        }
+    const run = (async () => {
+      try {
+        do {
+          this.claimRequested = false;
+          if (this.status !== 'running') {
+            break;
+          }
+          const slotsFree = this.concurrency - this.activeLeases.size;
+          if (slotsFree <= 0) {
+            break;
+          }
 
-        const claimed = await this.repo.claimJobs({
-          workerId: this.workerId,
-          limit: slotsFree,
-          leaseDurationMs: this.leaseDurationMs,
-          queues: this.queues,
-        });
+          const policies = await this.getPoliciesMap();
+          if (this.status !== 'running') {
+            break;
+          }
 
-        for (const job of claimed) {
-          this.dispatchJob(job);
-        }
+          const excludedQueues: string[] = [];
+          let minRetryMs = Infinity;
 
-        if (claimed.length === slotsFree && this.activeLeases.size < this.concurrency) {
-          this.claimRequested = true;
-        }
-      } while (this.claimRequested);
-    } catch (err) {
-      this.logger.error({ err }, 'Error during claim loop');
-    } finally {
-      this.claimInProgress = false;
-    }
+          for (const policy of policies.values()) {
+            try {
+              const check = await this.rateLimiter.peek(
+                policy.queue,
+                policy.maxPerWindow,
+                policy.windowMs,
+              );
+              if (!check.allowed) {
+                excludedQueues.push(policy.queue);
+                minRetryMs = Math.min(minRetryMs, check.retryAfterMs);
+              }
+            } catch {
+              // If Redis check fails transiently, don't block Postgres claiming.
+            }
+          }
+
+          if (this.status !== 'running') {
+            break;
+          }
+
+          if (minRetryMs < Infinity) {
+            this.scheduleRateWakeup(minRetryMs);
+          }
+
+          const claimed = await this.repo.claimJobs({
+            workerId: this.workerId,
+            limit: slotsFree,
+            leaseDurationMs: this.leaseDurationMs,
+            queues: this.queues,
+            excludedQueues,
+          });
+
+          const postClaimStatus = this.getStatus();
+          if (postClaimStatus === 'dead' || postClaimStatus === 'stopped') {
+            break;
+          }
+
+          let dispatchedCount = 0;
+          for (const job of claimed) {
+            const policy = policies.get(job.queue);
+            if (policy && job.leaseToken) {
+              try {
+                const token = await this.rateLimiter.acquire(
+                  job.queue,
+                  policy.maxPerWindow,
+                  policy.windowMs,
+                );
+                if (!token.allowed) {
+                  await this.repo.releaseRateLimitedJob({
+                    jobId: job.id,
+                    workerId: this.workerId,
+                    leaseToken: job.leaseToken,
+                    retryAfterMs: token.retryAfterMs,
+                  });
+                  this.scheduleRateWakeup(token.retryAfterMs);
+                  continue;
+                }
+              } catch {
+                // Proceed on transient Redis failure.
+              }
+            }
+            this.dispatchJob(job);
+            dispatchedCount++;
+          }
+
+          if (
+            dispatchedCount === slotsFree &&
+            this.activeLeases.size < this.concurrency
+          ) {
+            this.claimRequested = true;
+          }
+        } while (this.claimRequested);
+      } catch (err) {
+        this.logger.error({ err }, 'Error during claim loop');
+      } finally {
+        this.claimInProgress = false;
+        this.activeClaimPromise = null;
+      }
+    })();
+
+    this.activeClaimPromise = run;
+    await run;
   }
 
   private dispatchJob(job: JobRecord): void {
@@ -399,6 +530,7 @@ export class LeaseFlowWorker {
       fromState: job.staleRecoveries > 0 ? 'stale' : 'pending',
       toState: 'active',
       workerId: this.workerId,
+      dagId: job.dagId,
       attempts: job.attempts,
       staleRecoveries: job.staleRecoveries,
       timestamp: new Date().toISOString(),
@@ -416,14 +548,14 @@ export class LeaseFlowWorker {
         return;
       }
 
-      const completed = await this.repo.completeJob({
+      const outcome = await this.repo.completeJob({
         jobId: job.id,
         workerId: this.workerId,
         leaseToken,
         result: output ?? { ok: true },
       });
 
-      if (!completed) {
+      if (!outcome.job) {
         this.logger.warn(
           { jobId: job.id, workerId: this.workerId },
           'Skipped completion because lease fencing token was lost',
@@ -431,6 +563,7 @@ export class LeaseFlowWorker {
         return;
       }
 
+      const completed = outcome.job;
       await this.redis.publishEvent({
         kind: 'job.transition',
         jobId: completed.id,
@@ -439,11 +572,36 @@ export class LeaseFlowWorker {
         fromState: 'active',
         toState: 'completed',
         workerId: this.workerId,
+        dagId: completed.dagId,
         attempts: completed.attempts,
         staleRecoveries: completed.staleRecoveries,
         durationMs: Date.now() - startedAtMs,
         timestamp: new Date().toISOString(),
       });
+
+      for (const child of outcome.unlockedChildren) {
+        await this.redis.publishJobReady(child.queue);
+        await this.redis.publishEvent({
+          kind: 'job.transition',
+          jobId: child.id,
+          queue: child.queue,
+          type: child.type,
+          fromState: 'waiting',
+          toState: 'pending',
+          dagId: child.dagId,
+          timestamp: new Date().toISOString(),
+        });
+      }
+
+      if (outcome.dagCompleted) {
+        await this.redis.publishEvent({
+          kind: 'dag.update',
+          dagId: outcome.dagCompleted.dagId,
+          name: outcome.dagCompleted.name,
+          status: 'completed',
+          timestamp: new Date().toISOString(),
+        });
+      }
     } catch (err) {
       if (this.status === 'dead' || abortController.signal.aborted) {
         return;
@@ -473,6 +631,7 @@ export class LeaseFlowWorker {
         fromState: 'active',
         toState: outcome.nextState,
         workerId: this.workerId,
+        dagId: outcome.job.dagId,
         attempts: outcome.job.attempts,
         staleRecoveries: outcome.job.staleRecoveries,
         durationMs: Date.now() - startedAtMs,
@@ -550,6 +709,7 @@ export class LeaseFlowWorker {
           fromState: 'active',
           toState: item.job.state,
           workerId: item.previousWorkerId,
+          dagId: item.job.dagId,
           attempts: item.job.attempts,
           staleRecoveries: item.job.staleRecoveries,
           error: item.job.lastError,

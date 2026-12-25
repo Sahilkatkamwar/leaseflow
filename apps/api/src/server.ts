@@ -12,6 +12,10 @@ import { registerHealthRoutes } from './routes/health.js';
 import { registerJobRoutes } from './routes/jobs.js';
 import { registerDlqRoutes } from './routes/dlq.js';
 import { registerWorkerRoutes } from './routes/workers.js';
+import { registerDagRoutes } from './routes/dags.js';
+import { registerQueueRoutes } from './routes/queues.js';
+import { registerPlaygroundRoutes } from './routes/playground.js';
+import { registerStreamRoutes } from './routes/stream.js';
 
 export interface BuildServerOptions {
   pool: Pool;
@@ -28,12 +32,14 @@ export async function buildServer(
 
   await app.register(cors, {
     origin: true,
-    methods: ['GET', 'POST', 'DELETE', 'OPTIONS'],
+    methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
   });
 
   app.setErrorHandler((error, _request, reply) => {
     if (error instanceof ValidationError) {
-      return reply.status(400).send({ error: 'VALIDATION_ERROR', message: error.message });
+      return reply
+        .status(400)
+        .send({ error: 'VALIDATION_ERROR', message: error.message });
     }
     if (error instanceof NotFoundError) {
       return reply.status(404).send({ error: 'NOT_FOUND', message: error.message });
@@ -59,6 +65,10 @@ export async function buildServer(
   registerJobRoutes(app, jobService);
   registerDlqRoutes(app, jobService);
   registerWorkerRoutes(app, jobService);
+  registerDagRoutes(app, jobService);
+  registerQueueRoutes(app, jobService);
+  registerPlaygroundRoutes(app, jobService, options.redis);
+  registerStreamRoutes(app, jobService, options.redis);
 
   return app;
 }

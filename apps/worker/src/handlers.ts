@@ -84,6 +84,13 @@ export class HandlerRegistry {
     this.register('image.resize', defaultWorkHandler);
     this.register('report.build', defaultWorkHandler);
     this.register('chaos.fail', defaultWorkHandler);
+    this.register('order.validate', defaultWorkHandler);
+    this.register('inventory.reserve', defaultWorkHandler);
+    this.register('invoice.generate', defaultWorkHandler);
+    this.register('warehouse.notify', defaultWorkHandler);
+    this.register('etl.extract', defaultWorkHandler);
+    this.register('etl.transform', defaultWorkHandler);
+    this.register('etl.load', defaultWorkHandler);
     this.register('noop', defaultWorkHandler);
   }
 

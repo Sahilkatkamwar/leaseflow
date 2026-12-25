@@ -1,6 +1,7 @@
 import type { JobState } from './types.js';
 
 const VALID_TRANSITIONS: Record<JobState, readonly JobState[]> = {
+  waiting: ['pending', 'failed'],
   pending: ['active', 'failed'],
   active: ['completed', 'pending', 'stale', 'dlq'],
   stale: ['active', 'dlq'],

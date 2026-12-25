@@ -1,4 +1,5 @@
 export type JobState =
+  | 'waiting'
   | 'pending'
   | 'active'
   | 'stale'
@@ -13,12 +14,15 @@ export type JobEventType =
   | 'heartbeat'
   | 'stale'
   | 'requeued'
+  | 'unblocked'
+  | 'rate_limited'
   | 'completed'
   | 'dlq'
   | 'replayed'
   | 'cancelled';
 
 export type WorkerStatus = 'running' | 'draining' | 'dead' | 'stopped';
+export type DagStatus = 'running' | 'completed' | 'failed';
 
 export interface JobRecord {
   id: string;
@@ -41,6 +45,9 @@ export interface JobRecord {
   staleRecoveries: number;
   lastError: string | null;
   result: Record<string, unknown> | null;
+  dagId: string | null;
+  dagNodeKey: string | null;
+  pendingDeps: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -67,6 +74,44 @@ export interface WorkerRecord {
   stoppedAt: string | null;
 }
 
+export interface DagRecord {
+  id: string;
+  name: string;
+  status: DagStatus;
+  totalNodes: number;
+  completedNodes: number;
+  createdAt: string;
+  completedAt: string | null;
+}
+
+export interface DagEdgeRecord {
+  parentJobId: string;
+  childJobId: string;
+}
+
+export interface DagNodeInput {
+  key: string;
+  type: string;
+  queue?: string;
+  payload?: Record<string, unknown>;
+  priority?: number;
+  maxAttempts?: number;
+  backoffBaseMs?: number;
+  dependsOn?: string[];
+}
+
+export interface CreateDagInput {
+  name: string;
+  nodes: DagNodeInput[];
+}
+
+export interface QueuePolicy {
+  queue: string;
+  maxPerWindow: number;
+  windowMs: number;
+  updatedAt: string;
+}
+
 export interface EnqueueJobInput {
   queue?: string;
   type: string;
@@ -84,6 +129,7 @@ export interface EnqueueJobResult {
 }
 
 export interface QueueStats {
+  waiting: number;
   pending: number;
   active: number;
   stale: number;
@@ -91,6 +137,15 @@ export interface QueueStats {
   failed: number;
   dlq: number;
   total: number;
+}
+
+export interface ThroughputMetrics {
+  completedLast10s: number;
+  completedLast60s: number;
+  jobsPerSecond: number;
+  avgDurationMs: number;
+  p95DurationMs: number;
+  staleRecoveriesTotal: number;
 }
 
 export const REDIS_CHANNELS = {
@@ -108,6 +163,7 @@ export type StreamEvent =
       fromState: JobState | null;
       toState: JobState;
       workerId?: string | null;
+      dagId?: string | null;
       attempts?: number;
       staleRecoveries?: number;
       durationMs?: number;
@@ -121,6 +177,13 @@ export type StreamEvent =
       activeJobs: number;
       processedCount: number;
       failedCount: number;
+      timestamp: string;
+    }
+  | {
+      kind: 'dag.update';
+      dagId: string;
+      name: string;
+      status: DagStatus;
       timestamp: string;
     };
 

@@ -1,8 +1,12 @@
 import type {
+  DagEdgeRecord,
+  DagRecord,
+  DagStatus,
   JobEventRecord,
   JobEventType,
   JobRecord,
   JobState,
+  QueuePolicy,
   WorkerRecord,
   WorkerStatus,
 } from '../types.js';
@@ -35,6 +39,9 @@ export interface RawJobRow {
   stale_recoveries: number;
   last_error: string | null;
   result: Record<string, unknown> | null;
+  dag_id?: string | null;
+  dag_node_key?: string | null;
+  pending_deps?: number;
   created_at: Date | string;
   updated_at: Date | string;
 }
@@ -61,6 +68,9 @@ export function mapJobRow(row: RawJobRow): JobRecord {
     staleRecoveries: Number(row.stale_recoveries ?? 0),
     lastError: row.last_error,
     result: row.result ?? null,
+    dagId: row.dag_id ?? null,
+    dagNodeKey: row.dag_node_key ?? null,
+    pendingDeps: Number(row.pending_deps ?? 0),
     createdAt: toIso(row.created_at)!,
     updatedAt: toIso(row.updated_at)!,
   };
@@ -111,5 +121,55 @@ export function mapWorkerRow(row: RawWorkerRow): WorkerRecord {
     lastHeartbeatAt: toIso(row.last_heartbeat_at)!,
     startedAt: toIso(row.started_at)!,
     stoppedAt: toIso(row.stopped_at),
+  };
+}
+
+export interface RawDagRow {
+  id: string;
+  name: string;
+  status: DagStatus;
+  total_nodes: number;
+  completed_nodes: number;
+  created_at: Date | string;
+  completed_at: Date | string | null;
+}
+
+export function mapDagRow(row: RawDagRow): DagRecord {
+  return {
+    id: row.id,
+    name: row.name,
+    status: row.status,
+    totalNodes: Number(row.total_nodes),
+    completedNodes: Number(row.completed_nodes),
+    createdAt: toIso(row.created_at)!,
+    completedAt: toIso(row.completed_at),
+  };
+}
+
+export interface RawDagEdgeRow {
+  parent_job_id: string;
+  child_job_id: string;
+}
+
+export function mapDagEdgeRow(row: RawDagEdgeRow): DagEdgeRecord {
+  return {
+    parentJobId: row.parent_job_id,
+    childJobId: row.child_job_id,
+  };
+}
+
+export interface RawQueuePolicyRow {
+  queue: string;
+  max_per_window: number;
+  window_ms: number;
+  updated_at: Date | string;
+}
+
+export function mapQueuePolicyRow(row: RawQueuePolicyRow): QueuePolicy {
+  return {
+    queue: row.queue,
+    maxPerWindow: Number(row.max_per_window),
+    windowMs: Number(row.window_ms),
+    updatedAt: toIso(row.updated_at)!,
   };
 }

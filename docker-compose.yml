@@ -53,10 +53,10 @@ services:
       DATABASE_URL: postgres://leaseflow:leaseflow@postgres:5432/leaseflow
       REDIS_URL: redis://redis:6379
       WORKER_CONCURRENCY: 4
-      LEASE_DURATION_MS: 8000
-      HEARTBEAT_INTERVAL_MS: 2000
-      REAPER_INTERVAL_MS: 1500
-      FALLBACK_POLL_INTERVAL_MS: 2000
+      LEASE_DURATION_MS: 6000
+      HEARTBEAT_INTERVAL_MS: 1500
+      REAPER_INTERVAL_MS: 1000
+      FALLBACK_POLL_INTERVAL_MS: 1500
     depends_on:
       postgres:
         condition: service_healthy
@@ -73,10 +73,10 @@ services:
       DATABASE_URL: postgres://leaseflow:leaseflow@postgres:5432/leaseflow
       REDIS_URL: redis://redis:6379
       WORKER_CONCURRENCY: 4
-      LEASE_DURATION_MS: 8000
-      HEARTBEAT_INTERVAL_MS: 2000
-      REAPER_INTERVAL_MS: 1500
-      FALLBACK_POLL_INTERVAL_MS: 2000
+      LEASE_DURATION_MS: 6000
+      HEARTBEAT_INTERVAL_MS: 1500
+      REAPER_INTERVAL_MS: 1000
+      FALLBACK_POLL_INTERVAL_MS: 1500
     depends_on:
       postgres:
         condition: service_healthy
@@ -93,15 +93,25 @@ services:
       DATABASE_URL: postgres://leaseflow:leaseflow@postgres:5432/leaseflow
       REDIS_URL: redis://redis:6379
       WORKER_CONCURRENCY: 4
-      LEASE_DURATION_MS: 8000
-      HEARTBEAT_INTERVAL_MS: 2000
-      REAPER_INTERVAL_MS: 1500
-      FALLBACK_POLL_INTERVAL_MS: 2000
+      LEASE_DURATION_MS: 6000
+      HEARTBEAT_INTERVAL_MS: 1500
+      REAPER_INTERVAL_MS: 1000
+      FALLBACK_POLL_INTERVAL_MS: 1500
     depends_on:
       postgres:
         condition: service_healthy
       redis:
         condition: service_healthy
+    restart: unless-stopped
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    ports:
+      - "5173:80"
+    depends_on:
+      - api
     restart: unless-stopped
 
 volumes:

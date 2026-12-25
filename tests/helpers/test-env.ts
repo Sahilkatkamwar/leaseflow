@@ -46,7 +46,9 @@ export async function startTestDatabase(): Promise<TestDbHarness> {
       pool,
       databaseUrl: externalUrl,
       reset: async () => {
-        await pool.query('TRUNCATE jobs, job_events, workers RESTART IDENTITY CASCADE;');
+        await pool.query(
+          'TRUNCATE queue_policies, job_dependencies, job_events, jobs, dags, workers RESTART IDENTITY CASCADE;',
+        );
       },
       stop: async () => {
         await pool.end();
@@ -76,7 +78,9 @@ export async function startTestDatabase(): Promise<TestDbHarness> {
     pool,
     databaseUrl,
     reset: async () => {
-      await pool.query('TRUNCATE jobs, job_events, workers RESTART IDENTITY CASCADE;');
+      await pool.query(
+        'TRUNCATE queue_policies, job_dependencies, job_events, jobs, dags, workers RESTART IDENTITY CASCADE;',
+      );
     },
     stop: async () => {
       await pool.end();

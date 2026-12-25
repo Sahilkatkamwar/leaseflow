@@ -264,7 +264,7 @@ describe('LeaseFlow Phase 1 — Core Distributed Engine', () => {
         leaseToken: '00000000-0000-0000-0000-000000000000',
         result: { duplicate: true },
       });
-      expect(staleComplete).toBeNull();
+      expect(staleComplete.job).toBeNull();
     } finally {
       await worker1.stop({ graceful: true });
       await worker2.stop({ graceful: false });

@@ -8,7 +8,16 @@ import { createLogger, type Logger } from '../logger.js';
 
 export type RedisClientLike = Pick<
   Redis,
-  'publish' | 'subscribe' | 'unsubscribe' | 'on' | 'quit' | 'ping'
+  | 'publish'
+  | 'subscribe'
+  | 'unsubscribe'
+  | 'on'
+  | 'quit'
+  | 'ping'
+  | 'eval'
+  | 'zremrangebyscore'
+  | 'zcard'
+  | 'zrange'
 > & {
   duplicate?: () => Redis;
   status?: string;
@@ -140,6 +149,10 @@ export class RedisCoordinator {
 
   async publishWorkerControl(cmd: WorkerControlCommand): Promise<void> {
     await this.pub.publish(REDIS_CHANNELS.WORKER_CONTROL, JSON.stringify(cmd));
+  }
+
+  getCommandClient(): RedisClientLike {
+    return this.pub;
   }
 
   async checkHealth(): Promise<boolean> {
