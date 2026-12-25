@@ -11,7 +11,7 @@
   "scripts": {
     "build:shared": "npm run build -w @leaseflow/shared",
     "build": "npm run build -w @leaseflow/shared && npm run build -w @leaseflow/api && npm run build -w @leaseflow/worker && npm run build -w @leaseflow/web",
-    "typecheck": "npm run typecheck -w @leaseflow/shared && npm run typecheck -w @leaseflow/api && npm run typecheck -w @leaseflow/worker && npm run typecheck -w @leaseflow/web",
+    "typecheck": "npm run build -w @leaseflow/shared && npm run typecheck -w @leaseflow/shared && npm run typecheck -w @leaseflow/api && npm run typecheck -w @leaseflow/worker && npm run typecheck -w @leaseflow/web",
     "test": "vitest run",
     "test:watch": "vitest",
     "dev:api": "npm run dev -w @leaseflow/api",
