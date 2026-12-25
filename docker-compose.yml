@@ -1,0 +1,108 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: leaseflow
+      POSTGRES_PASSWORD: leaseflow
+      POSTGRES_DB: leaseflow
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U leaseflow -d leaseflow"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    environment:
+      PORT: 3001
+      HOST: 0.0.0.0
+      DATABASE_URL: postgres://leaseflow:leaseflow@postgres:5432/leaseflow
+      REDIS_URL: redis://redis:6379
+      LOG_LEVEL: info
+    ports:
+      - "3001:3001"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  worker-1:
+    build:
+      context: .
+      dockerfile: apps/worker/Dockerfile
+    environment:
+      WORKER_ID: worker-1
+      DATABASE_URL: postgres://leaseflow:leaseflow@postgres:5432/leaseflow
+      REDIS_URL: redis://redis:6379
+      WORKER_CONCURRENCY: 4
+      LEASE_DURATION_MS: 8000
+      HEARTBEAT_INTERVAL_MS: 2000
+      REAPER_INTERVAL_MS: 1500
+      FALLBACK_POLL_INTERVAL_MS: 2000
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  worker-2:
+    build:
+      context: .
+      dockerfile: apps/worker/Dockerfile
+    environment:
+      WORKER_ID: worker-2
+      DATABASE_URL: postgres://leaseflow:leaseflow@postgres:5432/leaseflow
+      REDIS_URL: redis://redis:6379
+      WORKER_CONCURRENCY: 4
+      LEASE_DURATION_MS: 8000
+      HEARTBEAT_INTERVAL_MS: 2000
+      REAPER_INTERVAL_MS: 1500
+      FALLBACK_POLL_INTERVAL_MS: 2000
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  worker-3:
+    build:
+      context: .
+      dockerfile: apps/worker/Dockerfile
+    environment:
+      WORKER_ID: worker-3
+      DATABASE_URL: postgres://leaseflow:leaseflow@postgres:5432/leaseflow
+      REDIS_URL: redis://redis:6379
+      WORKER_CONCURRENCY: 4
+      LEASE_DURATION_MS: 8000
+      HEARTBEAT_INTERVAL_MS: 2000
+      REAPER_INTERVAL_MS: 1500
+      FALLBACK_POLL_INTERVAL_MS: 2000
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  pgdata:
